@@ -9,17 +9,17 @@ const EXPIRES_MINUTES = Number('<% EXPIRES_MINUTES %>');
 const ALLOWED_ORIGINS = '<% ALLOWED_ORIGINS %>';
 
 async function verifyToken(auth, authHeader, logger) {
-  try {
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      return {
-        success: false,
-        error: 'Bearer token must be provided',
-        status: 401,
-      };
-    }
+  const match = typeof authHeader === 'string' && /^Bearer ([^\s,]+)$/i.exec(authHeader);
+  if (!match) {
+    return {
+      success: false,
+      error: 'Bearer token must be provided',
+      status: 401,
+    };
+  }
 
-    const idToken = authHeader.replace('Bearer ', '');
-    const authResult = await auth.verify({ idToken });
+  try {
+    const authResult = await auth.verify({ idToken: match[1] });
 
     return {
       success: true,
@@ -31,13 +31,19 @@ async function verifyToken(auth, authHeader, logger) {
       },
     };
   } catch (error) {
-    logger.warn('Token verification error:', error);
+    const status = getErrorStatus(error, 500);
+    logger.warn('Auth verification failed', { status });
     return {
       success: false,
-      error: error.message,
-      status: error.status || 401,
+      error: 'Token verification failed',
+      status,
     };
   }
+}
+
+function getErrorStatus(error, fallback) {
+  const status = error?.status;
+  return Number.isInteger(status) && status >= 400 && status <= 599 ? status : fallback;
 }
 
 function generateSignedCookie(urlPrefix, keyName, base64Key, expirationTimeUnix) {
@@ -94,7 +100,7 @@ function getContentForUser(user, requiredRole) {
 }
 
 async function handleSignIn(req, res, auth, secret, logger) {
-  const { email, password } = req.body;
+  const { email, password } = req.body || {};
 
   if (!email || !password) {
     return res.status(400).json({
@@ -106,10 +112,13 @@ async function handleSignIn(req, res, auth, secret, logger) {
   try {
     const result = await auth.signIn({ email, password });
 
-    if (!result.idToken) {
-      const error = new Error('unexpected error. ID token not received.');
-      error.status = 500;
-      throw error;
+    if (typeof result.idToken !== 'string' || !result.idToken) {
+      throw new Error('ID token not received');
+    }
+
+    const verified = await auth.verify({ idToken: result.idToken });
+    if (!hasRequiredRole(verified.user.roles || [], REQUIRED_ROLE)) {
+      return res.status(403).json({ error: 'Required role is missing' });
     }
 
     const secrets = await secret.get({ keys: [AUTH_KEY_SECRET_NAME] });
@@ -140,16 +149,17 @@ async function handleSignIn(req, res, auth, secret, logger) {
       },
     });
   } catch (error) {
-    logger.warn('Sign in error:', error);
-    return res.status(error.status || 401).json({
+    const status = getErrorStatus(error, 500);
+    logger.warn('Sign in failed', { status });
+    return res.status(status).json({
       message: 'Sign in failed',
-      error: error.message,
+      error: 'Sign in failed',
     });
   }
 }
 
 async function handleGetIdToken(req, res, auth, logger) {
-  const { refreshToken } = req.body;
+  const { refreshToken } = req.body || {};
 
   if (!refreshToken) {
     return res.status(400).json({
@@ -169,10 +179,11 @@ async function handleGetIdToken(req, res, auth, logger) {
       },
     });
   } catch (error) {
-    logger.warn('ID token refresh error:', error);
-    return res.status(error.status || 401).json({
+    const status = getErrorStatus(error, 500);
+    logger.warn('ID token refresh failed', { status });
+    return res.status(status).json({
       message: 'ID token refresh failed',
-      error: error.message,
+      error: 'ID token refresh failed',
     });
   }
 }
@@ -200,6 +211,8 @@ export default async function (data, { MODULES }) {
   const { auth, initLogger, secret } = MODULES;
   const logger = initLogger({ logLevel: LOG_LEVEL });
 
+  res.setHeader('Cache-Control', 'no-store');
+
   const origin = req.headers.origin;
 
   if (req.method === 'OPTIONS') {
@@ -207,7 +220,7 @@ export default async function (data, { MODULES }) {
     if (isOriginAllowed) {
       return res.status(200).end();
     }
-    logger.warn(`Origin not allowed: ${origin}`);
+    logger.warn('Origin not allowed');
     return res.status(403).json({ error: 'Origin not allowed' });
   }
 
@@ -226,7 +239,7 @@ export default async function (data, { MODULES }) {
   }
 
   try {
-    const { action } = req.body;
+    const { action } = req.body || {};
 
     if (action === 'signin') {
       return await handleSignIn(req, res, auth, secret, logger);
@@ -241,11 +254,8 @@ export default async function (data, { MODULES }) {
       message: 'Invalid action',
       error: "action must be 'signin' or 'getContent'",
     });
-  } catch (error) {
-    logger.error('Unexpected error:', error);
-    return res.status(500).json({
-      message: 'Internal server error',
-      error: error.message,
-    });
+  } catch {
+    logger.error('Unexpected auth request error');
+    return res.status(500).json({ error: 'Internal server error' });
   }
 }

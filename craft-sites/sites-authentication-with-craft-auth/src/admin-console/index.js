@@ -8,6 +8,7 @@ const LOGIN_URL = 'https://login.example.com/login/index.html';
 const ID_TOKEN_KEY = 'craft-auth-id-token';
 // refreshTokenのCookie名
 const REFRESH_TOKEN_KEY = 'craft-auth-refresh-token';
+const SIGNED_COOKIE_KEY = 'Cloud-CDN-Cookie';
 
 document.addEventListener('DOMContentLoaded', () => {
   loadContent();
@@ -33,8 +34,7 @@ async function loadContent() {
     }
 
     showContent(title, description, username);
-  } catch (error) {
-    console.error('Content loading error:', error);
+  } catch {
     showError('コンテンツの読み込みに失敗しました。しばらく時間をおいて再度お試しください。');
   }
 }
@@ -62,6 +62,7 @@ async function getContent(options = {}) {
 
     const response = await fetch(CRAFT_FUNCTIONS_ENDPOINT, {
       method: 'POST',
+      credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${idToken}`,
@@ -70,8 +71,6 @@ async function getContent(options = {}) {
         action: 'getContent',
       }),
     });
-
-    const data = await response.json();
 
     if (!response.ok) {
       if (response.status === 401) {
@@ -84,17 +83,17 @@ async function getContent(options = {}) {
         }
       }
       return {
-        error: data.error || `サーバーエラーが発生しました (${response.status})`,
+        error: `コンテンツを読み込めませんでした (${response.status})`,
       };
     }
 
+    const data = await response.json();
     return {
       title: data.result.title,
       description: data.result.description,
       username: data.result.displayName || data.result.email,
     };
-  } catch (error) {
-    console.error('Get content request error:', error);
+  } catch {
     return {
       error: 'ネットワークエラーが発生しました。インターネット接続を確認してください。',
     };
@@ -105,6 +104,7 @@ async function refreshIdToken(refreshToken) {
   try {
     const response = await fetch(CRAFT_FUNCTIONS_ENDPOINT, {
       method: 'POST',
+      credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -114,22 +114,20 @@ async function refreshIdToken(refreshToken) {
       }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
       return {
-        error: data.error || `トークン更新に失敗しました (${response.status})`,
+        error: `トークン更新に失敗しました (${response.status})`,
       };
     }
 
+    const data = await response.json();
     const maxAge = data.result.idTokenExpiresIn;
     setIdTokenToCookie(data.result.idToken, maxAge);
 
     return {
       idToken: data.result.idToken,
     };
-  } catch (error) {
-    console.error('Refresh token error:', error);
+  } catch {
     return {
       error: 'トークン更新でネットワークエラーが発生しました。',
     };
@@ -151,6 +149,7 @@ function deleteRefreshTokenFromCookie() {
 function logout() {
   deleteIdTokenFromCookie();
   deleteRefreshTokenFromCookie();
+  document.cookie = `${SIGNED_COOKIE_KEY}=; domain=${DOMAIN}; max-age=0; path=/; secure; samesite=strict`;
   window.location.href = LOGIN_URL;
 }
 

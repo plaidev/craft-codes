@@ -25,7 +25,7 @@
         "value": "",
         "type": "string",
         "required": false,
-        "description": "コンテンツの閲覧に必要なロール名です。Craft Authで設定したロール名を指定します。空の場合は、ロールチェックを行いません"
+        "description": "署名付きCookieの発行とコンテンツの閲覧に必要なロール名です。空の場合は、認証済みの全ユーザーに許可します"
     },
     {
         "name": "EXPIRES_MINUTES",
