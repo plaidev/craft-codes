@@ -44,8 +44,7 @@ document.getElementById('loginForm').addEventListener('submit', async function (
 
     // リダイレクト
     window.location.href = REDIRECT_URL;
-  } catch (error) {
-    console.error('Login error:', error);
+  } catch {
     document.getElementById('error-message').textContent =
       'ログインに失敗しました。しばらく時間をおいて再度お試しください。';
   } finally {
@@ -57,6 +56,7 @@ async function signIn(email, password) {
   try {
     const response = await fetch(CRAFT_FUNCTIONS_ENDPOINT, {
       method: 'POST',
+      credentials: 'omit',
       headers: {
         'Content-Type': 'application/json',
       },
@@ -67,14 +67,15 @@ async function signIn(email, password) {
       }),
     });
 
-    const data = await response.json();
-
     if (!response.ok) {
       return {
-        error: data.error || `サーバーエラーが発生しました (${response.status})`,
+        error: response.status === 403
+          ? 'このサイトを閲覧できません。管理者に権限を確認してください。'
+          : 'ログインに失敗しました。入力内容を確認して再度お試しください。',
       };
     }
 
+    const data = await response.json();
     return {
       user: data.result.user,
       idToken: data.result.idToken,
@@ -83,8 +84,7 @@ async function signIn(email, password) {
       signedCookie: data.result.signedCookie,
       signedCookieMaxAge: data.result.signedCookieMaxAge,
     };
-  } catch (error) {
-    console.error('Sign in request error:', error);
+  } catch {
     return {
       error: 'ネットワークエラーが発生しました。インターネット接続を確認してください。',
     };
